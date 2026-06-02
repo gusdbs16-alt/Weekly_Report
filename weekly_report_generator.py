@@ -5,6 +5,7 @@ import sys
 import time
 import requests
 import smtplib
+import concurrent.futures
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from google import genai
@@ -99,16 +100,25 @@ def get_automated_content(max_retries=3):
       ]
     }}
     """
+    api_timeout_sec = 300  # 5분 초과 시 강제 중단
+
     for attempt in range(1, max_retries + 1):
         try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    tools=[types.Tool(google_search=types.GoogleSearch())],
-                    temperature=0.7
-                )
+            config = types.GenerateContentConfig(
+                tools=[types.Tool(google_search=types.GoogleSearch())],
+                temperature=0.7
             )
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(
+                    client.models.generate_content,
+                    model=model_name,
+                    contents=prompt,
+                    config=config
+                )
+                try:
+                    response = future.result(timeout=api_timeout_sec)
+                except concurrent.futures.TimeoutError:
+                    raise Exception(f"Gemini API call timed out after {api_timeout_sec} seconds")
 
             if not response or not response.text:
                 print(f"Error: Empty response from Gemini API. Response object: {response}")
