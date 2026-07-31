@@ -6,6 +6,7 @@ import time
 import requests
 import smtplib
 import concurrent.futures
+import urllib.parse
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from google import genai
@@ -138,8 +139,9 @@ def get_automated_content(max_retries=3):
             for section in sections:
                 for item in data[section]:
                     if not validate_url(item['link']):
-                        search_title = item.get('title') or item.get('title_ko') or item.get('title_en') or "weather radar ai"
-                        item['link'] = "https://www.google.com/search?q=" + search_title.replace(" ", "+")
+                        # 논문은 영문 제목(title_en)으로 검색해야 정확히 연결됨. 한글(title_ko)은 최후의 수단.
+                        search_title = item.get('title_en') or item.get('title') or item.get('title_ko') or "weather radar ai"
+                        item['link'] = "https://www.google.com/search?q=" + urllib.parse.quote_plus(search_title)
 
             return data
 
