@@ -46,7 +46,18 @@ Secrets are read from `.env` next to the script, else **`../.env` (i.e. `/Users/
 — this is where it actually lives)**. Keys: `CLAUDE_CODE_OAUTH_TOKEN` (long-lived token from
 `claude setup-token`; required for reliable unattended runs), `EMAIL_USER`, `EMAIL_PASSWORD`
 (Gmail app password), optional `EMAIL_RECIPIENT`, `EMAIL_CC` (comma-separated),
-`GEMINI_API_KEY` (only for the Gemini fallback). Never commit `.env`.
+`GEMINI_API_KEY` (only for the Gemini fallback), `OPENALEX_API_KEY` (free personal key,
+strongly recommended — see below). Never commit `.env`.
+
+**OpenAlex budget:** without a key, OpenAlex charges every request against a daily budget
+*shared by everyone behind the same public IP* (1000 credits/day, a search costs 10, resets at
+midnight UTC = 09:00 KST). One run uses ~22 searches, so ~4–5 dev runs in a day exhaust it —
+and on a shared campus network others can exhaust it for you. On the first 429 the script stops
+calling OpenAlex for the rest of the run; with no radar candidates the run aborts
+(`후보가 부족해 중단`) and the next slot retries. Get a key at
+https://help.openalex.org/api/authentication/ and put it in `../.env` as `OPENALEX_API_KEY`
+(sent as `Authorization: Bearer`). Don't request a key on the user's behalf — the signup
+endpoint needs their email address.
 
 Tunables are constants at the top of the v2 script: `RECENT_YEARS` (paper recency window, 3),
 `NEWS_DAYS` (7), `N_RADAR`/`N_AI` (papers per section), `RADAR_TOPICS`/`AI_TOPICS` and how
@@ -245,6 +256,11 @@ needs the local `claude` CLI and subscription token.
 - v2's `SELECTION_SCHEMA`, `build_prompt()` and `resolve()` must change together: Claude
   returns candidate ids (`R#`/`A#`/`N#`), and `resolve()` rejects ids that don't match a
   section's prefix or are out of range.
+- Korean style is driven by `GLOSSARY` and the 작성 규칙 in `build_prompt()`: paper text in
+  『대기』 (Korean Meteorological Society) academic prose ("~하였다"), field-standard terms
+  (DSD → 입자크기분포, melting layer → 융해층, KDP → 비차등위상차, hydrometeor classification →
+  대기수상체 분류 …), English in parentheses where the Korean term is not settled. The user
+  asked for this explicitly — add terms to `GLOSSARY` rather than loosening the rules.
 - `claude -p` must keep `--tools ""` and `--setting-sources ""`: candidate abstracts and news
   text are untrusted input, and without these flags the call also loads ~114K tokens of
   CLAUDE.md/MCP/skill context.
