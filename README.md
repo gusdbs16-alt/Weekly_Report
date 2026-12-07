@@ -6,7 +6,7 @@
 - Gemini API 기반 최신 논문 및 뉴스 검색 및 요약
 - 생성된 모든 URL의 유효성 확인
 - HTML 형식의 리포트
-- GitHub Actions 연동하여 매주 정해진 시간에 자동 발송(월, 수, 금 09시 30분)
+- macOS LaunchAgent로 매주 월요일 15시 자동 발송
 
 ## 설정 방법 (GitHub Secrets)
 이 프로젝트를 실행하려면 다음 Secrets을 GitHub Repository 설정에 등록해야 합니다.
