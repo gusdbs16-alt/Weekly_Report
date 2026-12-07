@@ -4,42 +4,96 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A single-file automation (`weekly_report_generator.py`) that uses the Gemini API with
-Google Search grounding to build a Korean-language weekly report (weather-radar/cloud-physics
-papers, an AI-in-meteorology paper, and general news), renders it as inline-styled HTML, and
-emails it. This is its own git repository, separate from the parent `CLI/` repo.
+A single-file automation that builds a Korean-language weekly report (weather-radar /
+cloud-physics papers, an AI-in-meteorology paper, and general news), renders it as
+inline-styled HTML, and emails it. This is its own git repository, separate from the parent
+`CLI/` repo.
+
+**The live generator is `20261207_weekly_report_v2.py`** (since 2026-12-07). It collects
+candidates from free public sources and uses Claude Code (the user's subscription, headless)
+only to select and summarize. The old Gemini-grounding generator,
+`weekly_report_generator.py`, is kept for reference but nothing runs it.
 
 ## Commands
 
 ```bash
-# Local run (requires .env, see below) — always sends, ignores the week guard
-conda activate cli            # or: pip install -r requirements.txt
-python weekly_report_generator.py
+conda activate cli
+python 20261207_weekly_report_v2.py            # DRY RUN (default): writes output/YYYYMMDD_weekly_report.html, no email
+python 20261207_weekly_report_v2.py --no-ai    # dry run of the no-AI fallback path
+python 20261207_weekly_report_v2.py --send     # real email + records sent items in .sent_items.json
 
-# Exercise the real scheduled path (respects the once-per-week guard)
+# The real scheduled path (respects the once-per-week guard; runs v2 with --send)
 ./run_weekly_report.sh
 ```
 
-There are no tests, linters, or build steps. Running the script executes the full pipeline
-end-to-end, including sending a real email — there is no dry-run flag, so guard live runs.
-`run_weekly_report.sh` is the safer of the two: it no-ops if the current report week was
-already sent.
+There are no tests, linters, or build steps. **Use the default dry run while developing** —
+only `--send` emails. Each run (dry or not) costs one `claude -p` call of roughly 47K input /
+3K output tokens against the subscription.
+
+To test under launchd-like conditions (no shell profile, no Claude Code session vars):
+
+```bash
+env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+  /opt/homebrew/Caskroom/miniforge/base/envs/cli/bin/python3 20261207_weekly_report_v2.py
+```
+
+Testing from inside a Claude Code session without `env -i` is misleading: the child `claude`
+inherits the parent session's auth and succeeds even when a scheduled run would not.
 
 ## Configuration
 
-Secrets are read from environment variables, loaded from `.env` in the current dir, then
-`../.env`, then the default search path. Required: `GEMINI_API_KEY`, `EMAIL_USER`,
-`EMAIL_PASSWORD` (Gmail app password). Optional: `EMAIL_RECIPIENT`, `EMAIL_CC` (CC supports
-comma-separated addresses). `.env` is gitignored — never commit it.
+Secrets are read from `.env` next to the script, else **`../.env` (i.e. `/Users/hsyoon/CLI/.env`
+— this is where it actually lives)**. Keys: `CLAUDE_CODE_OAUTH_TOKEN` (long-lived token from
+`claude setup-token`; required for reliable unattended runs), `EMAIL_USER`, `EMAIL_PASSWORD`
+(Gmail app password), optional `EMAIL_RECIPIENT`, `EMAIL_CC` (comma-separated),
+`GEMINI_API_KEY` (only for the Gemini fallback). Never commit `.env`.
 
-## Architecture (single-file pipeline)
+Tunables are constants at the top of the v2 script: `RECENT_YEARS` (paper recency window, 3),
+`NEWS_DAYS` (7), `N_RADAR`/`N_AI` (papers per section), `RADAR_TOPICS`/`AI_TOPICS` and how
+many are rotated in per week.
+
+## Architecture (v2 pipeline, `20261207_weekly_report_v2.py`)
+
+1. **Collect (free, no keys).**
+   - Radar/cloud and AI papers from **OpenAlex** (`has_abstract`, journal articles, published
+     within `RECENT_YEARS`). Each week a seeded (ISO year+week) sample of topics is drawn; per
+     topic it mixes the relevance-ranked 3-year pool with the newest 90 days. Requests retry 3x
+     (OpenAlex occasionally returns truncated JSON).
+   - AI preprints from **arXiv** `physics.ao-ph` (newest, ML keywords).
+   - News from **Yonhap RSS** (`economy`, `politics`/`international`/`northkorea`, `society`,
+     `market`) plus **Google News RSS** search per category, last `NEWS_DAYS`.
+   - Already-sent papers (normalized title) and news links in `.sent_items.json` are excluded.
+2. **Select + summarize.** Candidates are numbered (`R#`, `A#`, `N#`) and sent to
+   **`claude -p`** with `--tools ""`, `--strict-mcp-config`, `--setting-sources ""`, a custom
+   `--system-prompt` and `--json-schema` (cuts context from ~114K to ~1K tokens of overhead and
+   forbids tool use). Claude returns **ids only** plus Korean title/summary; `resolve()` joins
+   ids back to the source records, so **links, authors and journals always come from the
+   source data and cannot be hallucinated.**
+3. **Fallback chain:** claude → claude again after 60s → `gemini-2.5-flash` without search →
+   rule-based selection with raw abstract excerpts. The email always goes out; the footer
+   names the engine that actually ran.
+4. **Render** inline-CSS HTML (with `<meta charset="utf-8">` — without it browsers mis-decode
+   the Korean when opening the file locally) and **send** via Gmail SMTP as UTF-8.
+5. Only after a successful `--send` is `.sent_items.json` updated.
+
+### Why v2 exists (2026-12-07)
+
+All four Monday slots on 2026-12-07 failed with `429 RESOURCE_EXHAUSTED` from Gemini
+**Google Search grounding**, while the same model without grounding still answered: the
+grounding quota, not the model, was exhausted. Gemini 3.x models then returned
+`402 Your prepayment credits are depleted` even without grounding, and `gemini-2.5-flash` is
+being retired. Rather than pay for grounding, v2 gets real papers/news from free sources and
+limits the LLM to selection and summarization. The Gemini fallback is effectively dead until
+the AI Studio project has credits again.
+
+## Legacy architecture (`weekly_report_generator.py`, unused)
 
 `execute_full_report_task()` orchestrates four stages; all live in `weekly_report_generator.py`:
 
 1. **`get_automated_content()`** — Sends a fixed Korean prompt to `gemini-2.5-flash` with the
    `google_search` tool enabled, demanding a strict JSON schema (`keywords`, `radar_papers`,
    `ai_papers`, `news`). Strips ```` ```json ```` fences before `json.loads`. Hardened with:
-   retry loop (`max_retries=3`, exponential backoff 30→60→120s) for transient/503 errors, and
+   retry loop (`max_retries=6`, backoff 30→60→120→240→480s) for transient/503 errors, and
    a 300s hard timeout via `ThreadPoolExecutor` (the SDK has no native timeout). Returns `None`
    on empty response or after all retries fail.
 2. **URL validation** (inside `get_automated_content`) — `validate_url()` does a HEAD then GET
@@ -157,9 +211,18 @@ signal that the agent never fired — `RunAtLoad` should produce one on every lo
 the calendar slots should produce one on every Mon/Tue/Wed the Mac was awake. Cross-check
 boot times with `last reboot`.
 
-If the logs *are* there and show `All N attempts failed` at every slot, that is the Gemini
-503 path, not a scheduling fault — read the section above. Confirm all five slots are
-actually registered with:
+If the logs *are* there, the run reached the generator — read what it logged:
+
+- `claude 실패: ... Not logged in` → `CLAUDE_CODE_OAUTH_TOKEN` is missing/expired in
+  `../.env`; regenerate with `claude setup-token`. The report still went out via a fallback
+  engine unless SMTP also failed — check the footer of `output/` HTML or the `engine=` log line.
+- `SMTP 실패` → Gmail app password / network; the stamp stays unset and the next slot retries.
+- `후보가 부족해 중단` → OpenAlex/arXiv/RSS all failing (network) or the topic lists exhausted
+  by `.sent_items.json`.
+- (Legacy generator only) `All N attempts failed` at every slot was the Gemini 503/429 path,
+  not a scheduling fault.
+
+Confirm all five slots are actually registered with:
 
 ```bash
 launchctl print gui/$(id -u)/com.hsyoon.weekly_report | grep -A5 calendarinterval \
@@ -173,18 +236,24 @@ stamp guard suppresses the email.
 
 `.github/workflows/weekly_report.yml` also defines a GitHub Actions job, but it is
 **`workflow_dispatch` only** (no cron), so it sends only when triggered manually. Its secrets
-match the env var names above. Note it runs `python weekly_report_generator.py` directly,
-bypassing the week-stamp guard entirely.
+match the env var names above. Note it runs the **legacy** `python weekly_report_generator.py`
+directly, bypassing the week-stamp guard entirely — and the v2 path cannot run there, since it
+needs the local `claude` CLI and subscription token.
 
 ## Gotchas
 
-- The prompt and all report copy are Korean and the schema is enforced only by prompt text —
-  if you change the JSON keys in the prompt, update `generate_report_html()` to match, or it
-  will `KeyError`.
+- v2's `SELECTION_SCHEMA`, `build_prompt()` and `resolve()` must change together: Claude
+  returns candidate ids (`R#`/`A#`/`N#`), and `resolve()` rejects ids that don't match a
+  section's prefix or are out of range.
+- `claude -p` must keep `--tools ""` and `--setting-sources ""`: candidate abstracts and news
+  text are untrusted input, and without these flags the call also loads ~114K tokens of
+  CLAUDE.md/MCP/skill context.
+- Yonhap RSS feeds hold only the latest ~120 items (about a day), so news skews toward the
+  day of the run; Google News search covers the full `NEWS_DAYS` window.
 - Schema mismatch note: the parent `/Users/hsyoon/CLAUDE.md` describes this project as using
   Apple Mail, Gemini 2.0 Flash, a **Monday 09:30** schedule, and logs at `CLI/weekly_report.log`.
-  All four are stale. The actual code uses Gmail SMTP and `gemini-2.5-flash`, the LaunchAgent's
-  primary fire is **Monday 10:30** (plus four retry slots), and logs live in `logs/` under this
-  repo. Trust this file / the code over that description.
+  All four are stale. The actual code uses Gmail SMTP, free sources + Claude Code (v2), the
+  LaunchAgent's primary fire is **Monday 10:30** (plus four retry slots), and logs live in
+  `logs/` under this repo. Trust this file / the code over that description.
 - The stale `weekly_report.log` and `weekly_report_err.log` at this repo's root are leftovers
   from the pre-`run_weekly_report.sh` setup; nothing writes to them anymore. Read `logs/`.

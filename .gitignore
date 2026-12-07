@@ -4,3 +4,7 @@
 __pycache__/
 .DS_Store
 .last_sent_week
+
+# v2 runtime state
+.sent_items.json
+output/
