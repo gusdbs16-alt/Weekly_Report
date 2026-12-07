@@ -55,28 +55,76 @@ comma-separated addresses). `.env` is gitignored — never commit it.
 
 The live schedule is a **macOS LaunchAgent**:
 `~/Library/LaunchAgents/com.hsyoon.weekly_report.plist`. It does *not* invoke Python
-directly — it runs `run_weekly_report.sh`, with both a Monday 15:00 calendar fire
-(`StartCalendarInterval`: Weekday 1, Hour 15, Minute 0) and `RunAtLoad: true`.
+directly — it runs `run_weekly_report.sh`, with a `StartCalendarInterval` **array** of five
+slots plus `RunAtLoad: true`:
+
+| Slot | Weekday / Hour / Minute | Role |
+|------|-------------------------|------|
+| **Mon 10:30** | 1 / 10 / 30 | primary send |
+| Mon 14:00 | 1 / 14 / 0 | retry |
+| Mon 18:00 | 1 / 18 / 0 | retry |
+| Tue 10:30 | 2 / 10 / 30 | retry |
+| Wed 10:30 | 3 / 10 / 30 | last retry |
 
 `run_weekly_report.sh` is a **catch-up runner**, and that pairing is the whole design:
 
-- launchd silently *skips* a calendar fire if the Mac was asleep/off at Monday 15:00.
-  `RunAtLoad` then re-runs the script at every login/boot so the missed week still goes out.
-- To keep those extra runs from spamming, a per-week guard uses the `.last_sent_week`
-  stamp file (gitignored). The "report week" rolls over at **Monday 15:00**: `target` is
-  the most recent Monday whose 15:00 slot has passed. If the stamp already equals
-  `target`, the script exits 0 without sending.
+- The four slots after the primary are **retries, not extra sends** — the per-week stamp
+  guard turns an already-sent week into an instant no-op. They exist so a failed send
+  retries on a timer. Before they existed the only retry trigger was `RunAtLoad`, i.e. the
+  next login/boot, which pushed failed weeks out by 1–5 days (see the 2026-09-22 analysis
+  below).
+- launchd silently *skips* a calendar fire if the Mac was asleep/off at that moment.
+  `RunAtLoad` re-runs the script at every login/boot, so a week where the Mac was off for
+  all five slots still goes out.
+- The per-week guard uses the `.last_sent_week` stamp file (gitignored). The "report week"
+  rolls over at **Monday 10:30**: `target` is the most recent Monday whose 10:30 slot has
+  passed. If the stamp already equals `target`, the script exits 0 without sending.
+- ⚠️ **The threshold in the script and the primary plist slot must stay in sync.** They are
+  two independent hardcoded copies of "Monday 10:30" (`run_weekly_report.sh`, the
+  `threshold_epoch=` line). If the threshold is ever *later* than the first fire, that fire
+  resolves `target` to the *previous* week, finds it already stamped, and skips — silently,
+  forever. Change both or neither.
 - The stamp is written **only after the generator exits 0** (`set -e`), so a failed send
-  leaves it stale and retries on the next login/boot.
+  leaves it stale and retries at the next slot.
 - Interpreter is hardcoded: `/opt/homebrew/Caskroom/miniforge/base/envs/cli/bin/python3`
   (the `cli` conda env) — launchd gets no shell profile, so no `conda activate`.
 - Logs: the script `exec`s all output (its own plus the generator's) to
   `logs/weekly_report_$(date +%Y-%m-%d).log`; the plist separately captures
   `logs/launchd.log` / `logs/launchd.err.log`.
 
-After editing the plist, reload it with `launchctl unload <plist> && launchctl load <plist>`
-or the schedule change won't take effect. Note: the plist lives outside `CLI/`, which the
-parent CLAUDE.md marks off-limits — get explicit permission before editing it.
+After editing the plist, reload it or the schedule change won't take effect:
+
+```bash
+launchctl bootout gui/$(id -u)/com.hsyoon.weekly_report
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hsyoon.weekly_report.plist
+```
+
+`RunAtLoad` fires **immediately** on `bootstrap`, so before reloading, confirm the current
+week is already stamped — otherwise the reload sends a real email. Dry-run the guard by
+replaying the `target` computation against `.last_sent_week` first.
+
+Note: the plist lives outside `CLI/`, which the parent CLAUDE.md marks off-limits — get
+explicit permission before editing it.
+
+### Why the primary slot is 10:30 and not 15:00 (2026-09-22)
+
+The schedule ran at **Monday 15:00** from 2026-07-20 to 2026-09-21. Over ten report weeks,
+five shipped on Monday (15:01–16:13) and five shipped 1–5 days late. Log review found two
+stacked causes:
+
+- **Monday 15:00 KST (06:00 UTC) collides with a `gemini-2.5-flash` demand peak.** All 9
+  recorded 15:00 fires failed on the first attempt (503 ×7, timeout ×1, DNS ×1). All 5
+  off-peak catch-up runs (09:41, 10:09, 11:04, 17:45, 21:22) succeeded on the first attempt
+  with no errors. The retry backoff absorbed some of it — that is the 15:01→16:13 jitter —
+  but exhausted entirely on 2026-08-03, 08-24, 08-31 and 09-21.
+- **Retry exhaustion had no timer.** The delivery moment then became "whenever the user next
+  reboots", which is arbitrary — the 2026-08-03 week went out the following **Saturday
+  21:23**, 5 days late.
+
+Raising `max_retries` 3→6 did not fix it (08-31 and 09-21 still burned all six), because the
+whole ~15.5-minute backoff window sits inside the same demand spike. Moving off the peak and
+adding timer-based retry slots addresses both. If 503s reappear at 10:30, the next lever is a
+model fallback on persistent 503, not more retries.
 
 ### Debugging "the report didn't go out"
 
@@ -105,8 +153,18 @@ ls -la logs/ && cat logs/weekly_report_$(date +%Y-%m-%d).log
 ```
 
 Absence of a `logs/weekly_report_<date>.log` for a date the Mac was booted is itself the
-signal that the agent never fired — `RunAtLoad` should produce one on every login/boot.
-Cross-check boot times with `last reboot`.
+signal that the agent never fired — `RunAtLoad` should produce one on every login/boot, and
+the calendar slots should produce one on every Mon/Tue/Wed the Mac was awake. Cross-check
+boot times with `last reboot`.
+
+If the logs *are* there and show `All N attempts failed` at every slot, that is the Gemini
+503 path, not a scheduling fault — read the section above. Confirm all five slots are
+actually registered with:
+
+```bash
+launchctl print gui/$(id -u)/com.hsyoon.weekly_report | grep -A5 calendarinterval \
+  | grep -E '"(Minute|Hour|Weekday)"' | paste - - -
+```
 
 To verify the agent survives a session teardown without waiting for a reboot, **log out and
 back in**, then confirm the service is found again and today's log ends in
@@ -125,8 +183,8 @@ bypassing the week-stamp guard entirely.
   will `KeyError`.
 - Schema mismatch note: the parent `/Users/hsyoon/CLAUDE.md` describes this project as using
   Apple Mail, Gemini 2.0 Flash, a **Monday 09:30** schedule, and logs at `CLI/weekly_report.log`.
-  All four are stale. The actual code uses Gmail SMTP and `gemini-2.5-flash`, the LaunchAgent
-  fires **Monday 15:00**, and logs live in `logs/` under this repo. Trust this file / the code
-  over that description.
+  All four are stale. The actual code uses Gmail SMTP and `gemini-2.5-flash`, the LaunchAgent's
+  primary fire is **Monday 10:30** (plus four retry slots), and logs live in `logs/` under this
+  repo. Trust this file / the code over that description.
 - The stale `weekly_report.log` and `weekly_report_err.log` at this repo's root are leftovers
   from the pre-`run_weekly_report.sh` setup; nothing writes to them anymore. Read `logs/`.

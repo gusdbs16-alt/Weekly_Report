@@ -46,7 +46,7 @@ def validate_url(url):
     except:
         return False
 
-def get_automated_content(max_retries=3):
+def get_automated_content(max_retries=6):
     if not client:
         print("Error: GenAI client not initialized.")
         return None
@@ -122,8 +122,7 @@ def get_automated_content(max_retries=3):
                     raise Exception(f"Gemini API call timed out after {api_timeout_sec} seconds")
 
             if not response or not response.text:
-                print(f"Error: Empty response from Gemini API. Response object: {response}")
-                return None
+                raise Exception(f"Empty response from Gemini API. Response object: {response}")
 
             content_text = response.text.strip()
 
@@ -148,7 +147,7 @@ def get_automated_content(max_retries=3):
         except Exception as e:
             print(f"[Attempt {attempt}/{max_retries}] Error generating content: {e}")
             if attempt < max_retries:
-                wait_sec = 30 * (2 ** (attempt - 1))  # 30s → 60s → 120s
+                wait_sec = min(30 * (2 ** (attempt - 1)), 600)  # 30s → 60 → 120 → 240 → 480 (상한 600s)
                 print(f"Retrying in {wait_sec} seconds...")
                 time.sleep(wait_sec)
 
