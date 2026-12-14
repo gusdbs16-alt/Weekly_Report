@@ -6,6 +6,7 @@ import time
 import requests
 import smtplib
 import concurrent.futures
+import urllib.parse
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from google import genai
@@ -45,7 +46,7 @@ def validate_url(url):
     except:
         return False
 
-def get_automated_content(max_retries=3):
+def get_automated_content(max_retries=6):
     if not client:
         print("Error: GenAI client not initialized.")
         return None
@@ -121,8 +122,7 @@ def get_automated_content(max_retries=3):
                     raise Exception(f"Gemini API call timed out after {api_timeout_sec} seconds")
 
             if not response or not response.text:
-                print(f"Error: Empty response from Gemini API. Response object: {response}")
-                return None
+                raise Exception(f"Empty response from Gemini API. Response object: {response}")
 
             content_text = response.text.strip()
 
@@ -138,15 +138,16 @@ def get_automated_content(max_retries=3):
             for section in sections:
                 for item in data[section]:
                     if not validate_url(item['link']):
-                        search_title = item.get('title') or item.get('title_ko') or item.get('title_en') or "weather radar ai"
-                        item['link'] = "https://www.google.com/search?q=" + search_title.replace(" ", "+")
+                        # 논문은 영문 제목(title_en)으로 검색해야 정확히 연결됨. 한글(title_ko)은 최후의 수단.
+                        search_title = item.get('title_en') or item.get('title') or item.get('title_ko') or "weather radar ai"
+                        item['link'] = "https://www.google.com/search?q=" + urllib.parse.quote_plus(search_title)
 
             return data
 
         except Exception as e:
             print(f"[Attempt {attempt}/{max_retries}] Error generating content: {e}")
             if attempt < max_retries:
-                wait_sec = 30 * (2 ** (attempt - 1))  # 30s → 60s → 120s
+                wait_sec = min(30 * (2 ** (attempt - 1)), 600)  # 30s → 60 → 120 → 240 → 480 (상한 600s)
                 print(f"Retrying in {wait_sec} seconds...")
                 time.sleep(wait_sec)
 
