@@ -1,14 +1,15 @@
 """
-Weekly report v2 — 무료 공개 소스 수집 + Claude Code(구독) 한글 요약.
+Weekly report v2 — 무료 공개 소스 수집 + Gemini API 한글 요약 (Claude Code 폴백).
 
 수집 (전부 무료, 키 불필요)
-  - 레이더/구름물리 논문 : OpenAlex (최근 3년, 다수 세부 주제 순환)
-  - AI/통계 기상 논문    : OpenAlex (최근 3년) + arXiv physics.ao-ph (최신)
+  - 레이더/구름물리 논문 : OpenAlex, 지정 학술지(JOURNALS)만 (최근 3년, 세부 주제 순환)
+  - AI/통계 기상 논문    : OpenAlex, 지정 학술지만 (최근 3년) + arXiv physics.ao-ph (최신)
+  - AI 전반 논문         : OpenAlex 인용 상위(AI_JOURNALS) + Hugging Face Daily Papers 추천 상위 (최근 7일)
   - 뉴스                 : 연합뉴스 RSS + Google News RSS (최근 7일)
 
 선정·요약
-  1순위 `claude -p` (Claude Code 헤드리스, 현재 로그인된 구독 사용)
-  2순위 gemini-2.5-flash (검색 그라운딩 없이, 무료)
+  1순위 Gemini API (GEMINI_MODEL, 검색 그라운딩 없이)
+  2순위 `claude -p` (Claude Code 헤드리스, 구독 사용)
   3순위 AI 없이 원문 제목/초록 발췌  → 어떤 경우에도 메일은 발송 가능
 
 AI는 후보 "번호"만 고르고 링크는 코드가 원본 목록에서 붙이므로
@@ -54,7 +55,8 @@ N_RADAR, N_AI = 2, 1                   # 리포트에 실을 논문 수
 NEWS_CATEGORIES = ["경제", "외교", "사회", "금융"]
 
 RADAR_TOPICS_PER_WEEK = 7              # 매주 아래 목록에서 순환 선택
-AI_TOPICS_PER_WEEK = 4
+AI_TOPICS_PER_WEEK = 3
+AI_IMPACT_N, AI_BUZZ_N = 8, 8            # AI 전반 후보 수: 인용 상위 / 최근 7일 화제
 PER_TOPIC = 4                          # 주제당 후보 수
 
 RADAR_TOPICS = [
@@ -98,11 +100,115 @@ AI_TOPICS = [
     "explainable AI meteorology",
 ]
 
+# 논문은 아래 학술지에서만 찾는다 (OpenAlex source id → 이름). 추가하려면
+# https://api.openalex.org/sources?filter=issn:XXXX-XXXX 에서 id를 확인해 넣는다(전체 100개 이하).
+JOURNALS = {
+    "미국기상학회(AMS)": {
+        "S131264402": "Journal of the Atmospheric Sciences",
+        "S135937692": "Journal of Atmospheric and Oceanic Technology",
+        "S89108927": "Journal of Applied Meteorology and Climatology",
+        "S90791864": "Monthly Weather Review",
+        "S203100778": "Weather and Forecasting",
+        "S140302479": "Bulletin of the American Meteorological Society",
+        "S37844757": "Journal of Hydrometeorology",
+        "S4387282300": "Artificial Intelligence for the Earth Systems",
+    },
+    "IEEE": {
+        "S111326731": "IEEE Transactions on Geoscience and Remote Sensing",
+        "S126920919": "IEEE Geoscience and Remote Sensing Letters",
+        "S117727964": "IEEE JSTARS",
+        "S2491948244": "IEEE Geoscience and Remote Sensing Magazine",
+        "S4387286330": "IEEE Transactions on Radar Systems",
+        "S193624734": "IEEE Transactions on Aerospace and Electronic Systems",
+        "S2485537415": "IEEE Access",
+    },
+    "AGU": {
+        "S207178839": "JGR Atmospheres",
+        "S36624081": "Geophysical Research Letters",
+        "S185824406": "Journal of Advances in Modeling Earth Systems",
+        "S4393248858": "JGR Machine Learning and Computation",
+        "S2764679394": "Earth and Space Science",
+        "S204847658": "Water Resources Research",
+    },
+    "EGU/Copernicus": {
+        "S162708223": "Atmospheric Chemistry and Physics",
+        "S70769875": "Atmospheric Measurement Techniques",
+        "S60406085": "Geoscientific Model Development",
+        "S106909380": "Earth System Science Data",
+        "S93121129": "Hydrology and Earth System Sciences",
+    },
+    "영국기상학회(RMetS)": {
+        "S70522100": "Quarterly Journal of the Royal Meteorological Society",
+        "S75230789": "Meteorological Applications",
+        "S165886213": "Atmospheric Science Letters",
+    },
+    "Elsevier": {                            # OpenAlex에 초록이 있는 일부(약 20~40%)만 잡힌다
+        "S171488675": "Atmospheric Research",
+        "S4210198353": "Atmospheric Environment",
+        "S141808269": "Remote Sensing of Environment",
+        "S55737203": "Journal of Hydrology",
+    },
+    "Springer": {                            # 위와 같은 이유로 일부만 잡힌다
+        "S63270775": "Advances in Atmospheric Sciences",
+        "S55449769": "Asia-Pacific Journal of Atmospheric Sciences",
+        "S93478396": "Climate Dynamics",
+        "S6966117": "Meteorology and Atmospheric Physics",
+        "S4210201357": "Bulletin of Atmospheric Science and Technology",
+    },
+    "종합지": {
+        "S137773608": "Nature",
+        "S3880285": "Science",
+        "S64187185": "Nature Communications",
+        "S48977010": "Nature Geoscience",
+        "S2737427234": "Science Advances",
+        "S4210224503": "npj Climate and Atmospheric Science",
+        "S4210221880": "Communications Earth & Environment",
+    },
+    "MDPI": {
+        "S43295729": "Remote Sensing",
+        "S946213959": "Atmosphere (MDPI)",
+    },
+    "일본기상학회": {
+        "S2764910039": "Journal of the Meteorological Society of Japan",
+        "S4210176785": "SOLA",
+    },
+    "국내": {
+        "S4210204463": "대기 (한국기상학회)",
+        "S4306496399": "대한원격탐사학회지",
+    },
+}
+JOURNAL_NAMES = {sid: name for group in JOURNALS.values() for sid, name in group.items()}
+# AI 전반(기상 외 포함)에서 영향력 큰 논문을 찾을 학술지
+AI_JOURNALS = {
+    "S137773608": "Nature",
+    "S3880285": "Science",
+    "S64187185": "Nature Communications",
+    "S2737427234": "Science Advances",
+    "S2912241403": "Nature Machine Intelligence",
+    "S199944782": "IEEE TPAMI",
+    "S4210175523": "IEEE TNNLS",
+    "S118988714": "Journal of Machine Learning Research",
+    "S4393919742": "Transactions on Machine Learning Research",
+    "S157921468": "ACM Computing Surveys",
+    "S196139623": "Artificial Intelligence",
+    "S123019304": "Neural Networks",
+    "S7560371": "Information Fusion",
+    "S62148650": "Machine Learning",
+}
+# 주제 검색과 별도로 매주 후보 자리를 확보할 학술지 그룹: (그룹, 검색식, 편수).
+# IEEE는 발행일이 대부분 1월 1일로 등록돼 "최근 90일" 검색에 걸리지 않고, 국내지는 편수가 적어 밀린다.
+RESERVED_RADAR = [
+    ("IEEE", '"weather radar" OR "precipitation radar" OR "cloud radar"', 4),
+    ("국내", '"weather radar" OR "radar reflectivity" OR "polarization radar" OR raindrop OR snowfall '
+             'OR "cloud microphysics" OR "precipitation system" OR "convective system"', 3),
+]
+
 OPENALEX = "https://api.openalex.org/works"
 # 무료 개인 키(https://help.openalex.org/api/authentication/). 없으면 같은 네트워크 IP가
 # 공유하는 일일 예산(검색 1회 = 10 credits, 1000 credits/일)을 쓰므로 학교망 등에서는 소진될 수 있다.
 OPENALEX_KEY = os.getenv("OPENALEX_API_KEY")
 _openalex_exhausted = False
+HF_DAILY = "https://huggingface.co/api/daily_papers"
 ARXIV = "http://export.arxiv.org/api/query"
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) WeeklyReport/2.0"}
 
@@ -116,6 +222,7 @@ GNEWS_QUERIES = {
     "경제": "경제", "외교": "외교 OR 정상회담 OR 외교부", "사회": "사회", "금융": "금융 OR 증시 OR 금리",
 }
 
+GEMINI_MODEL = "gemini-3.8-flash"
 CLAUDE_BIN = os.path.expanduser("~/.local/bin/claude")
 HISTORY_FILE = os.path.join(HERE, ".sent_items.json")
 OUT_DIR = os.path.join(HERE, "output")
@@ -161,17 +268,24 @@ def abstract_from_index(inv):
     return " ".join(pos[i] for i in sorted(pos))
 
 
-def openalex_search(query, sort=None, from_date=FROM_DATE, n=10):
+def openalex_search(query, from_date=FROM_DATE, n=10, sources=JOURNAL_NAMES, fulltext=False,
+                    extra_filter="", sort=None):
+    """지정 학술지 안에서 관련도순 검색. 기본은 제목·초록만, fulltext=True면 본문까지(무관한 결과가 늘어남)."""
     params = {
-        "search": query,
         "filter": f"from_publication_date:{from_date},type:article,has_abstract:true,"
-                  f"primary_location.source.type:journal",
+                  f"primary_location.source.id:{'|'.join(sources)}",
         "per_page": n,
         "select": "id,doi,title,publication_date,authorships,primary_location,"
                   "abstract_inverted_index,cited_by_count",
     }
+    if extra_filter:
+        params["filter"] += f",{extra_filter}"
     if sort:
         params["sort"] = sort
+    if query and fulltext:
+        params["search"] = query
+    elif query:
+        params["filter"] += f",title_and_abstract.search:{query}"
     global _openalex_exhausted
     if _openalex_exhausted:
         return []
@@ -198,7 +312,9 @@ def openalex_search(query, sort=None, from_date=FROM_DATE, n=10):
 def to_paper(w, topic, source="OpenAlex"):
     authors = [a["author"]["display_name"] for a in (w.get("authorships") or []) if a.get("author")]
     auth = ", ".join(authors[:3]) + (" et al." if len(authors) > 3 else "")
-    venue = (((w.get("primary_location") or {}).get("source")) or {}).get("display_name") or ""
+    src = ((w.get("primary_location") or {}).get("source")) or {}
+    sid = (src.get("id") or "").rsplit("/", 1)[-1]
+    venue = JOURNAL_NAMES.get(sid) or AI_JOURNALS.get(sid) or src.get("display_name") or ""
     link = w.get("doi") or (w.get("primary_location") or {}).get("landing_page_url") or w.get("id")
     return {
         "title": " ".join((w.get("title") or "").split()),
@@ -213,31 +329,46 @@ def to_paper(w, topic, source="OpenAlex"):
     }
 
 
-def collect_openalex(topics, k_topics, seed, seen):
-    """주제 목록에서 이번 주 몫을 골라, 주제마다 '영향력 상위'와 '최근 90일 최신'을 섞는다."""
+def take_papers(pool, topic, n, seen):
+    """후보 풀에서 n편. 학술지가 겹치지 않게 먼저 고르고, 모자라면 중복을 허용한다."""
+    out, venues = [], set()
+    for allow_same_venue in (False, True):
+        for w in pool:
+            if len(out) >= n:
+                return out
+            p = to_paper(w, topic)
+            key = norm_key(p["title"])
+            if not p["title"] or len(p["abstract"]) < 200 or key in seen:
+                continue
+            if p["venue"] in venues and not allow_same_venue:
+                continue
+            seen.add(key)
+            venues.add(p["venue"])
+            p["key"] = key
+            out.append(p)
+    return out
+
+
+def collect_openalex(topics, k_topics, seed, seen, reserved=()):
+    """주제 목록에서 이번 주 몫을 골라, 주제마다 '3년 관련도 상위'와 '최근 90일'을 섞는다."""
     rng = random.Random(seed)
     chosen = rng.sample(topics, min(k_topics, len(topics)))
     recent_from = TODAY - dt.timedelta(days=90)
     out = []
-    for t in chosen:
-        pool = openalex_search(t, n=12)                                   # 관련도·인용 반영 (3년)
-        pool += openalex_search(t, sort="publication_date:desc", from_date=recent_from, n=6)
+    for group, query, n in reserved:
+        pool = openalex_search(query, n=25, sources=JOURNALS[group])
         rng.shuffle(pool)
-        taken = 0
-        for w in pool:
-            p = to_paper(w, t)
-            if not p["title"] or len(p["abstract"]) < 200:
-                continue
-            key = norm_key(p["title"])
-            if key in seen:
-                continue
-            seen.add(key)
-            p["key"] = key
-            out.append(p)
-            taken += 1
-            if taken >= PER_TOPIC:
-                break
-        log(f"  [{t}] 후보 {taken}편")
+        got = take_papers(pool, f"{group} 학술지", n, seen)
+        out += got
+        log(f"  [{group} 학술지] 후보 {len(got)}편")
+    for t in chosen:
+        pool = openalex_search(t, n=12) + openalex_search(t, from_date=recent_from, n=6)
+        if len(pool) < 2 * PER_TOPIC:                  # 제목·초록 일치가 적은 주제만 본문까지 넓힌다
+            pool += openalex_search(t, n=6, fulltext=True)
+        rng.shuffle(pool)
+        got = take_papers(pool, t, PER_TOPIC, seen)
+        out += got
+        log(f"  [{t}] 후보 {len(got)}편")
     return out
 
 
@@ -277,6 +408,60 @@ def collect_arxiv(seen, n=6):
     except Exception as e:
         log(f"  arXiv 실패: {e}")
         return []
+
+
+def collect_ai_impact(seed, seen, n=AI_IMPACT_N):
+    """AI 전반에서 인용이 많은 논문: 최근 1년 상위 절반 + 최근 3년 상위 절반."""
+    rng = random.Random(seed)
+    out = []
+    for days, label in ((365, "AI 전반 - 최근 1년 인용 상위"), (None, "AI 전반 - 최근 3년 인용 상위")):
+        pool = openalex_search(None, n=20, sources=AI_JOURNALS, sort="cited_by_count:desc",
+                               from_date=TODAY - dt.timedelta(days=days) if days else FROM_DATE,
+                               extra_filter="primary_topic.subfield.id:1702")   # 1702 = Artificial Intelligence
+        rng.shuffle(pool)                              # 상위 20편 안에서 매주 다른 조합
+        got = take_papers(pool, label, n // 2, seen)
+        out += got
+        log(f"  [{label}] 후보 {len(got)}편")
+    return out
+
+
+def collect_ai_buzz(seen, n=AI_BUZZ_N):
+    """Hugging Face Daily Papers 최근 7일 추천 수 상위 (arXiv 프리프린트)."""
+    papers = {}
+    for d in range(7):
+        try:
+            r = requests.get(HF_DAILY, params={"date": f"{TODAY - dt.timedelta(days=d)}", "limit": 100},
+                             headers=UA, timeout=30)
+            r.raise_for_status()
+            for x in r.json():
+                papers[x["paper"]["id"]] = x["paper"]
+        except Exception as ex:
+            log(f"  Hugging Face 실패 ({d}일 전): {str(ex)[:120]}")
+    out = []
+    for p in sorted(papers.values(), key=lambda x: -(x.get("upvotes") or 0)):
+        title = " ".join((p.get("title") or "").split())
+        key = norm_key(title)
+        if not title or key in seen or len(p.get("summary") or "") < 200:
+            continue
+        seen.add(key)
+        authors = [a.get("name", "") for a in p.get("authors") or []]
+        out.append({
+            "title": title,
+            "authors": ", ".join(authors[:3]) + (" et al." if len(authors) > 3 else ""),
+            "venue": "arXiv (preprint)",
+            "date": (p.get("publishedAt") or "")[:10],
+            "cited": 0,
+            "upvotes": p.get("upvotes") or 0,
+            "abstract": " ".join(p["summary"].split()),
+            "link": f"https://arxiv.org/abs/{p['id']}",
+            "topic": "AI 전반 - 최근 7일 화제",
+            "source": "Hugging Face",
+            "key": key,
+        })
+        if len(out) >= n:
+            break
+    log(f"  [AI 전반 - 최근 7일 화제] 후보 {len(out)}편")
+    return out
 
 
 # ---------------------------------------------------------------- 뉴스 수집
@@ -369,7 +554,7 @@ SELECTION_SCHEMA = {
 }
 
 SYSTEM_PROMPT = (
-    "You are a senior researcher in weather radar, cloud physics and AI for meteorology, "
+    "You are a senior researcher in weather radar, cloud physics and AI, "
     "editing a weekly Korean-language digest. Write Korean the way papers in the Korean "
     "Meteorological Society journal 『대기』 (Atmosphere) do: established Korean "
     "atmospheric-science terminology and formal academic prose. You only use the candidate "
@@ -410,6 +595,9 @@ boundary layer → 경계층 | latent heat → 잠열 | evaporative cooling → 
 machine learning → 기계학습 | deep learning → 심층학습(딥러닝) | neural network → 신경망
 downscaling → 상세화 | bias correction → 편의 보정 | post-processing → 후처리
 ensemble forecast → 앙상블 예측 | probabilistic forecast → 확률 예측 | skill score → 기술점수
+large language model (LLM) → 대규모 언어모델(LLM) | foundation model → 파운데이션 모델 | generative AI → 생성형 AI
+tabular data → 정형 데이터(표 형식) | reinforcement learning → 강화학습 | fine-tuning → 미세조정 | pre-training → 사전학습 | inference → 추론
+hallucination → 환각(hallucination) | benchmark → 벤치마크 | alignment → 정렬(alignment) | agent → 에이전트
 lead time → 선행시간 | verification → 검증 | gradient boosting → 그래디언트 부스팅
 """
 
@@ -420,7 +608,9 @@ def build_prompt(radar, ai, news):
         for i, p in enumerate(items):
             lines.append(
                 f"[{prefix}{i}] {p['title']}\n  venue: {p['venue']} | date: {p['date']} | "
-                f"cited_by: {p['cited']} | topic: {p['topic']}\n  abstract: {p['abstract'][:1500]}"
+                f"cited_by: {p['cited']} | "
+                + (f"hf_upvotes: {p['upvotes']} | " if p.get("upvotes") else "")
+                + f"topic: {p['topic']}\n  abstract: {p['abstract'][:1500]}"
             )
         return "\n".join(lines)
 
@@ -430,20 +620,23 @@ def build_prompt(radar, ai, news):
     return f"""오늘은 {TODAY}입니다. 아래 후보에서 주간 리포트 항목을 고르고 한국어로 작성하세요.
 
 ## 선정 기준
-- radar_papers: R 후보 중 정확히 {N_RADAR}편. 학술적 기여(새 관측 원리, 이중편파 변수 해석, 구름 미세물리 관측, 검증된 알고리즘)가 큰 것을 우선하고, 두 편은 서로 다른 세부 주제여야 합니다. 최근 발행이거나 인용이 많은 것을 우대합니다.
-- ai_papers: A 후보 중 정확히 {N_AI}편. AI·통계 기법이 기상/대기과학에 실질적으로 적용되어 검증된 연구를 우선합니다.
+- radar_papers: R 후보 중 정확히 {N_RADAR}편. 학술적 기여(새 관측 원리, 이중편파 변수 해석, 구름 미세물리 관측, 검증된 알고리즘)가 큰 것을 우선하고, 두 편은 서로 다른 세부 주제여야 하고 가능하면 서로 다른 학술지에서 고르세요. 최근 발행이거나 인용이 많은 것을 우대합니다.
+- ai_papers: A 후보 중 정확히 {N_AI}편. 기상 분야로 한정하지 않고 AI 학문 전체에서 가장 화제가 되었거나 영향력이 큰 연구를 고르세요(기상·대기과학 AI 연구도 같은 기준으로 비교).
+  영향력은 발행 시기를 감안한 인용 수(cited_by)와 학술지, 화제성은 hf_upvotes로 판단하되 숫자만 보지 말고 방법·발견의 중요성을 함께 보세요. 특정 제품·모델 홍보 성격이 강한 것은 피합니다.
 - news: N 후보에서 {', '.join(NEWS_CATEGORIES)} 각 분야 1건씩, 총 {len(NEWS_CATEGORIES)}건. 그 분야에서 이번 주 가장 비중이 큰 사안을 고르고, 연예·사건사고 단신·속보 한 줄짜리는 피합니다. '외교' 후보에는 국내 정치 기사가 섞여 있으니 실제 외교·국제관계 사안을 고르세요.
 
 ## 작성 규칙
 - id는 후보 번호 그대로(예: "R3", "A0", "N12").
 - title_ko: 『대기』 논문 국문 제목처럼 번역하세요(명사형 종결, 예: "~의 특성 분석", "~를 이용한 ~ 산출").
 - 논문 summary: 초록에 근거한 3~4문장. 연구 방법, 핵심 결과, 물리적·실용적 의의를 담되 초록에 없는 수치나 주장은 쓰지 마세요.
+  초록의 확신 정도를 그대로 옮기세요: 가능성·기대(may, could, has the potential to)를 입증된 성과("획기적으로 개선하였다")로 바꾸지 않습니다.
   『대기』 국문 초록 문체로 씁니다: "~하였다", "~나타났다", "~로 분석되었다" 같은 학술 평서체(합니다체 금지).
 - 용어: 아래 용어집의 번역어를 반드시 따르세요. 용어집에 없는 전문용어는 국내 대기과학 논문에서 통용되는 번역어를 쓰고,
   통용 번역어가 불확실하면 원어를 괄호로 병기하세요(예: "결착(riming)"). 약어는 첫 등장에 "비차등위상차(KDP)"처럼 병기합니다.
   과도한 직역·외래어 음차(예: "드롭 사이즈 디스트리뷰션")는 피합니다.
-- 뉴스 title: 간결한 한국어 제목. 뉴스 summary: 주어진 제목·리드 문장에 근거한 2문장, 신문 기사체("~했다", "~할 방침이다").
-  근거에 없는 사실을 추가하지 마세요.
+- 뉴스 title: 간결한 한국어 제목. 뉴스 summary: 주어진 제목·리드 문장에 근거한 1~2문장, 신문 기사체("~했다", "~할 방침이다").
+  제목·리드에 적힌 내용만 쓰세요. 적혀 있지 않은 원인·배경·전망·평가("~ 우려를 반영했다", "~ 필요성이 제기됐다" 등)나
+  출처("~에 따르면")를 덧붙이지 말고, 쓸 내용이 한 문장뿐이면 한 문장으로 끝내세요.
 - keywords: 선정한 항목을 관통하는 핵심 키워드 3~5개를 쉼표로 구분(용어집 번역어 사용).
 
 ## 용어집 (영문 → 국내 대기과학 통용 번역어)
@@ -487,18 +680,28 @@ def select_with_claude(prompt, timeout=900):
     return d["structured_output"]
 
 
-def select_with_gemini(prompt):
+def select_with_gemini(prompt, timeout=300):
     from google import genai
     from google.genai import types
     key = os.getenv("GEMINI_API_KEY")
     if not key:
         raise RuntimeError("GEMINI_API_KEY 없음")
-    client = genai.Client(api_key=key)
+    client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=timeout * 1000))
     resp = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=SYSTEM_PROMPT + "\n\n" + prompt,
-        config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.4),
+        model=GEMINI_MODEL,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+            response_mime_type="application/json",
+            response_json_schema=SELECTION_SCHEMA,
+        ),
     )
+    if not resp.text:
+        raise RuntimeError("gemini 빈 응답")
+    u = resp.usage_metadata
+    if u:
+        log(f"  gemini 사용량 ({GEMINI_MODEL}): 입력 {u.prompt_token_count or 0} / "
+            f"출력 {u.candidates_token_count or 0} + 사고 {u.thoughts_token_count or 0} 토큰")
     return json.loads(resp.text)
 
 
@@ -568,6 +771,8 @@ def render_html(report, engine):
 
     def paper_card(i, p):
         cited = f" · 인용 {p['cited']}회" if p.get("cited") else ""
+        if p.get("upvotes"):
+            cited += f" · Hugging Face 추천 {p['upvotes']}"
         return f"""
             <div style="margin-bottom: 35px; padding: 20px; border: 1px solid #e1e1e1; border-radius: 8px; background-color: #ffffff;">
                 <strong style="font-size: 1.2em; color: #2c3e50;">{marks[i]} {e(p['title_ko'])}</strong><br>
@@ -664,8 +869,9 @@ def main():
     seed = iso[0] * 100 + iso[1]                 # 주차별로 다른 주제 조합
 
     log(f"논문 수집 시작 (기준일 {FROM_DATE} 이후)")
-    radar = collect_openalex(RADAR_TOPICS, RADAR_TOPICS_PER_WEEK, seed, seen)
-    ai = collect_openalex(AI_TOPICS, AI_TOPICS_PER_WEEK, seed + 1, seen) + collect_arxiv(seen)
+    radar = collect_openalex(RADAR_TOPICS, RADAR_TOPICS_PER_WEEK, seed, seen, RESERVED_RADAR)
+    ai = collect_openalex(AI_TOPICS, AI_TOPICS_PER_WEEK, seed + 1, seen) + collect_arxiv(seen, n=4)
+    ai += collect_ai_impact(seed + 2, seen) + collect_ai_buzz(seen)
     log("뉴스 수집 시작")
     news = collect_news(set(hist["news"]))
     log(f"후보: 레이더 {len(radar)} / AI {len(ai)} / 뉴스 {len(news)}")
@@ -676,8 +882,8 @@ def main():
     prompt = build_prompt(radar, ai, news)
     report, engine = None, None
     if not args.no_ai:
-        attempts = [("claude", lambda: select_with_claude(prompt))] * 2 \
-                 + [("gemini", lambda: select_with_gemini(prompt))]
+        attempts = [("gemini", lambda: select_with_gemini(prompt))] * 2 \
+                 + [("claude", lambda: select_with_claude(prompt))]
         for k, (name, fn) in enumerate(attempts):
             try:
                 log(f"선정·요약: {name} 시도")
@@ -686,7 +892,7 @@ def main():
             except Exception as ex:
                 log(f"  {name} 실패: {str(ex)[:300]}")
                 if k == 0:
-                    time.sleep(60)           # claude 로그인/일시 오류 대비 1회 재시도
+                    time.sleep(60)           # gemini 503 등 일시 오류 대비 1회 재시도
     if report is None:
         log("선정·요약: AI 없이 규칙 기반으로 진행")
         report, engine = resolve(select_without_ai(radar, ai, news), radar, ai, news), "none"
