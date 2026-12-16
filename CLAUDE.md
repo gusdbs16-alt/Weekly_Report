@@ -5,13 +5,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 A single-file automation that builds a Korean-language weekly report (weather-radar /
-cloud-physics papers, an AI-in-meteorology paper, and general news), renders it as
+cloud-physics papers, a notable AI paper from any field, and general news), renders it as
 inline-styled HTML, and emails it. This is its own git repository, separate from the parent
 `CLI/` repo.
 
 **The live generator is `20261207_weekly_report_v2.py`** (since 2026-12-07). It collects
-candidates from free public sources and uses Claude Code (the user's subscription, headless)
-only to select and summarize. The old Gemini-grounding generator,
+candidates from free public sources and uses an LLM only to select and summarize: the Gemini
+API first (since 2026-12-15), Claude Code (the user's subscription, headless) as fallback. The old Gemini-grounding generator,
 `weekly_report_generator.py`, is kept for reference but nothing runs it.
 
 ## Commands
@@ -27,8 +27,9 @@ python 20261207_weekly_report_v2.py --send     # real email + records sent items
 ```
 
 There are no tests, linters, or build steps. **Use the default dry run while developing** —
-only `--send` emails. Each run (dry or not) costs one `claude -p` call of roughly 47K input /
-3K output tokens against the subscription.
+only `--send` emails. Each run (dry or not) costs one Gemini call of roughly 35K input /
+16K output tokens (mostly thinking), about $0.09 at the paid `gemini-3.8-flash` price through
+2026-12-31 and double that from 2027-01-01.
 
 To test under launchd-like conditions (no shell profile, no Claude Code session vars):
 
@@ -44,14 +45,14 @@ inherits the parent session's auth and succeeds even when a scheduled run would 
 
 Secrets are read from `.env` next to the script, else **`../.env` (i.e. `/Users/hsyoon/CLI/.env`
 — this is where it actually lives)**. Keys: `CLAUDE_CODE_OAUTH_TOKEN` (long-lived token from
-`claude setup-token`; required for reliable unattended runs), `EMAIL_USER`, `EMAIL_PASSWORD`
+`claude setup-token`; needed for the Claude fallback in unattended runs), `EMAIL_USER`, `EMAIL_PASSWORD`
 (Gmail app password), optional `EMAIL_RECIPIENT`, `EMAIL_CC` (comma-separated),
-`GEMINI_API_KEY` (only for the Gemini fallback), `OPENALEX_API_KEY` (free personal key,
+`GEMINI_API_KEY` (primary engine), `OPENALEX_API_KEY` (free personal key,
 strongly recommended — see below). Never commit `.env`.
 
 **OpenAlex budget:** without a key, OpenAlex charges every request against a daily budget
 *shared by everyone behind the same public IP* (1000 credits/day, a search costs 10, resets at
-midnight UTC = 09:00 KST). One run uses ~22 searches, so ~4–5 dev runs in a day exhaust it —
+midnight UTC = 09:00 KST). One run uses ~24–34 searches, so ~3–4 dev runs in a day exhaust it —
 and on a shared campus network others can exhaust it for you. On the first 429 the script stops
 calling OpenAlex for the rest of the run; with no radar candidates the run aborts
 (`후보가 부족해 중단`) and the next slot retries. Get a key at
@@ -61,26 +62,35 @@ endpoint needs their email address.
 
 Tunables are constants at the top of the v2 script: `RECENT_YEARS` (paper recency window, 3),
 `NEWS_DAYS` (7), `N_RADAR`/`N_AI` (papers per section), `RADAR_TOPICS`/`AI_TOPICS` and how
-many are rotated in per week.
+many are rotated in per week, `JOURNALS` (journal whitelist), `RESERVED_RADAR`, `AI_JOURNALS`,
+`AI_IMPACT_N`/`AI_BUZZ_N`, `GEMINI_MODEL`.
 
 ## Architecture (v2 pipeline, `20261207_weekly_report_v2.py`)
 
 1. **Collect (free, no keys).**
-   - Radar/cloud and AI papers from **OpenAlex** (`has_abstract`, journal articles, published
-     within `RECENT_YEARS`). Each week a seeded (ISO year+week) sample of topics is drawn; per
-     topic it mixes the relevance-ranked 3-year pool with the newest 90 days. Requests retry 3x
-     (OpenAlex occasionally returns truncated JSON).
+   - Radar/cloud and meteorological AI papers from **OpenAlex**, restricted to the 51 journals in
+     `JOURNALS` (`has_abstract`, published within `RECENT_YEARS`). Each week a seeded (ISO
+     year+week) sample of topics is drawn; per topic it mixes the 3-year pool with the last 90
+     days, both relevance-ranked on title+abstract, widening to full text only when few match.
+     `take_papers()` prefers distinct journals within a topic. Requests retry 3x (OpenAlex
+     occasionally returns truncated JSON).
+   - `RESERVED_RADAR` holds weekly candidate slots for IEEE and Korean journals, which topic
+     search alone under-represents (see Gotchas).
+   - General AI papers (any field): `collect_ai_impact()` samples the most-cited AI papers of the
+     last 1 and 3 years in `AI_JOURNALS`; `collect_ai_buzz()` takes the most-upvoted **Hugging
+     Face Daily Papers** of the last 7 days (arXiv preprints).
    - AI preprints from **arXiv** `physics.ao-ph` (newest, ML keywords).
    - News from **Yonhap RSS** (`economy`, `politics`/`international`/`northkorea`, `society`,
      `market`) plus **Google News RSS** search per category, last `NEWS_DAYS`.
    - Already-sent papers (normalized title) and news links in `.sent_items.json` are excluded.
 2. **Select + summarize.** Candidates are numbered (`R#`, `A#`, `N#`) and sent to
-   **`claude -p`** with `--tools ""`, `--strict-mcp-config`, `--setting-sources ""`, a custom
+   **Gemini** (`GEMINI_MODEL`, no search grounding, `response_json_schema`). The fallback is
+   `claude -p` with `--tools ""`, `--strict-mcp-config`, `--setting-sources ""`, a custom
    `--system-prompt` and `--json-schema` (cuts context from ~114K to ~1K tokens of overhead and
-   forbids tool use). Claude returns **ids only** plus Korean title/summary; `resolve()` joins
+   forbids tool use). The model returns **ids only** plus Korean title/summary; `resolve()` joins
    ids back to the source records, so **links, authors and journals always come from the
    source data and cannot be hallucinated.**
-3. **Fallback chain:** claude → claude again after 60s → `gemini-2.5-flash` without search →
+3. **Fallback chain:** gemini → gemini again after 60s → `claude -p` →
    rule-based selection with raw abstract excerpts. The email always goes out; the footer
    names the engine that actually ran.
 4. **Render** inline-CSS HTML (with `<meta charset="utf-8">` — without it browsers mis-decode
@@ -94,8 +104,11 @@ All four Monday slots on 2026-12-07 failed with `429 RESOURCE_EXHAUSTED` from Ge
 grounding quota, not the model, was exhausted. Gemini 3.x models then returned
 `402 Your prepayment credits are depleted` even without grounding, and `gemini-2.5-flash` is
 being retired. Rather than pay for grounding, v2 gets real papers/news from free sources and
-limits the LLM to selection and summarization. The Gemini fallback is effectively dead until
-the AI Studio project has credits again.
+limits the LLM to selection and summarization.
+
+On 2026-12-15 the Gemini key answered again and the user asked to use it, so Gemini became the
+primary engine and Claude the fallback. `gemini-2.5-flash` was shut down on 2026-12-01 (requests
+are routed to `gemini-3.5-flash-lite`), hence `gemini-3.8-flash`. Grounding stays off.
 
 ## Legacy architecture (`weekly_report_generator.py`, unused)
 
@@ -224,6 +237,8 @@ boot times with `last reboot`.
 
 If the logs *are* there, the run reached the generator — read what it logged:
 
+- `gemini 실패: ...` → 402/429 means AI Studio credits or quota, 503 is transient. The run
+  falls through to Claude by itself.
 - `claude 실패: ... Not logged in` → `CLAUDE_CODE_OAUTH_TOKEN` is missing/expired in
   `../.env`; regenerate with `claude setup-token`. The report still went out via a fallback
   engine unless SMTP also failed — check the footer of `output/` HTML or the `engine=` log line.
@@ -248,13 +263,13 @@ stamp guard suppresses the email.
 `.github/workflows/weekly_report.yml` also defines a GitHub Actions job, but it is
 **`workflow_dispatch` only** (no cron), so it sends only when triggered manually. Its secrets
 match the env var names above. Note it runs the **legacy** `python weekly_report_generator.py`
-directly, bypassing the week-stamp guard entirely — and the v2 path cannot run there, since it
-needs the local `claude` CLI and subscription token.
+directly, bypassing the week-stamp guard entirely — and v2 is not set up there (its Claude
+fallback needs the local `claude` CLI and subscription token).
 
 ## Gotchas
 
-- v2's `SELECTION_SCHEMA`, `build_prompt()` and `resolve()` must change together: Claude
-  returns candidate ids (`R#`/`A#`/`N#`), and `resolve()` rejects ids that don't match a
+- v2's `SELECTION_SCHEMA`, `build_prompt()` and `resolve()` must change together: the
+  model returns candidate ids (`R#`/`A#`/`N#`), and `resolve()` rejects ids that don't match a
   section's prefix or are out of range.
 - Korean style is driven by `GLOSSARY` and the 작성 규칙 in `build_prompt()`: paper text in
   『대기』 (Korean Meteorological Society) academic prose ("~하였다"), field-standard terms
@@ -264,11 +279,21 @@ needs the local `claude` CLI and subscription token.
 - `claude -p` must keep `--tools ""` and `--setting-sources ""`: candidate abstracts and news
   text are untrusted input, and without these flags the call also loads ~114K tokens of
   CLAUDE.md/MCP/skill context.
+- Never sort OpenAlex full-text search by date: it fills the pool with unrelated papers (this
+  once put a veterinary journal among the radar candidates).
+- IEEE papers mostly carry a `YYYY-01-01` publication date in OpenAlex, so the 90-day pool misses
+  them. That is why IEEE has reserved slots.
+- OpenAlex lacks abstracts for most Elsevier/Springer papers (Atmospheric Research ~20%, AAS ~16%
+  covered), and those are dropped. Tested 2026-12-15: Semantic Scholar, Crossref and DOAJ have
+  almost none of them, and link.springer.com blocks automated access. Publisher API keys are the
+  untested option.
+- Gemini pads thin sources: news leads are often one sentence, and asking for exactly two made it
+  invent causes and attributions. Keep the "1~2문장" and no-added-claims rules in `build_prompt()`.
 - Yonhap RSS feeds hold only the latest ~120 items (about a day), so news skews toward the
   day of the run; Google News search covers the full `NEWS_DAYS` window.
 - Schema mismatch note: the parent `/Users/hsyoon/CLAUDE.md` describes this project as using
   Apple Mail, Gemini 2.0 Flash, a **Monday 09:30** schedule, and logs at `CLI/weekly_report.log`.
-  All four are stale. The actual code uses Gmail SMTP, free sources + Claude Code (v2), the
+  All four are stale. The actual code uses Gmail SMTP, free sources + Gemini API with Claude Code fallback (v2), the
   LaunchAgent's primary fire is **Monday 10:30** (plus four retry slots), and logs live in
   `logs/` under this repo. Trust this file / the code over that description.
 - The stale `weekly_report.log` and `weekly_report_err.log` at this repo's root are leftovers
