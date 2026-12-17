@@ -43,8 +43,8 @@ inherits the parent session's auth and succeeds even when a scheduled run would 
 
 ## Configuration
 
-Secrets are read from `.env` next to the script, else **`../.env` (i.e. `/Users/hsyoon/CLI/.env`
-— this is where it actually lives)**. Keys: `CLAUDE_CODE_OAUTH_TOKEN` (long-lived token from
+Secrets are read from **`.env` next to the script** (gitignored, mode `600`; moved here from
+`/Users/hsyoon/CLI/.env` on 2026-12-17), else from `../.env` if that is missing. Keys: `CLAUDE_CODE_OAUTH_TOKEN` (long-lived token from
 `claude setup-token`; needed for the Claude fallback in unattended runs), `EMAIL_USER`, `EMAIL_PASSWORD`
 (Gmail app password), optional `EMAIL_RECIPIENT`, `EMAIL_CC` (comma-separated),
 `GEMINI_API_KEY` (primary engine), `OPENALEX_API_KEY` (free personal key,
@@ -56,7 +56,7 @@ midnight UTC = 09:00 KST). One run uses ~24–34 searches, so ~3–4 dev runs in
 and on a shared campus network others can exhaust it for you. On the first 429 the script stops
 calling OpenAlex for the rest of the run; with no radar candidates the run aborts
 (`후보가 부족해 중단`) and the next slot retries. Get a key at
-https://help.openalex.org/api/authentication/ and put it in `../.env` as `OPENALEX_API_KEY`
+https://help.openalex.org/api/authentication/ and put it in `.env` as `OPENALEX_API_KEY`
 (sent as `Authorization: Bearer`). Don't request a key on the user's behalf — the signup
 endpoint needs their email address.
 
@@ -240,7 +240,7 @@ If the logs *are* there, the run reached the generator — read what it logged:
 - `gemini 실패: ...` → 402/429 means AI Studio credits or quota, 503 is transient. The run
   falls through to Claude by itself.
 - `claude 실패: ... Not logged in` → `CLAUDE_CODE_OAUTH_TOKEN` is missing/expired in
-  `../.env`; regenerate with `claude setup-token`. The report still went out via a fallback
+  `.env`; regenerate with `claude setup-token`. The report still went out via a fallback
   engine unless SMTP also failed — check the footer of `output/` HTML or the `engine=` log line.
 - `SMTP 실패` → Gmail app password / network; the stamp stays unset and the next slot retries.
 - `후보가 부족해 중단` → OpenAlex/arXiv/RSS all failing (network) or the topic lists exhausted
