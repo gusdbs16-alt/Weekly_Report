@@ -229,8 +229,8 @@ OUT_DIR = os.path.join(HERE, "output")
 
 email_user = os.getenv("EMAIL_USER")
 email_password = os.getenv("EMAIL_PASSWORD")
-email_recipient = os.getenv("EMAIL_RECIPIENT", "gusdbs16@knu.ac.kr")
-email_cc = os.getenv("EMAIL_CC", "dance3414@naver.com")
+email_recipient = os.getenv("EMAIL_RECIPIENT")
+email_cc = os.getenv("EMAIL_CC", "")
 
 
 def log(msg):
@@ -835,8 +835,8 @@ def render_html(report, engine):
 
 # ---------------------------------------------------------------- 메일
 def send_email(subject, html_body):
-    if not email_user or not email_password:
-        log("EMAIL_USER / EMAIL_PASSWORD 없음")
+    if not email_user or not email_password or not email_recipient:
+        log("EMAIL_USER / EMAIL_PASSWORD / EMAIL_RECIPIENT 없음")
         return False
     msg = MIMEMultipart()
     msg["From"], msg["To"], msg["Subject"] = email_user, email_recipient, subject

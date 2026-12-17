@@ -26,8 +26,8 @@ else:
 api_key = os.getenv("GEMINI_API_KEY")
 email_user = os.getenv("EMAIL_USER")
 email_password = os.getenv("EMAIL_PASSWORD")
-email_recipient = os.getenv("EMAIL_RECIPIENT", "gusdbs16@knu.ac.kr")
-email_cc = os.getenv("EMAIL_CC", "dance3414@naver.com")
+email_recipient = os.getenv("EMAIL_RECIPIENT")
+email_cc = os.getenv("EMAIL_CC", "")
 
 if not api_key:
     print("Error: GEMINI_API_KEY not found. Please set it in your environment or .env file.")
@@ -155,8 +155,8 @@ def get_automated_content(max_retries=6):
     return None
 
 def send_email_via_smtp(recipient, subject, html_body, cc_recipient=None):
-    if not email_user or not email_password:
-        print("Error: EMAIL_USER or EMAIL_PASSWORD not set.")
+    if not email_user or not email_password or not recipient:
+        print("Error: EMAIL_USER, EMAIL_PASSWORD or EMAIL_RECIPIENT not set.")
         return False
 
     msg = MIMEMultipart()
