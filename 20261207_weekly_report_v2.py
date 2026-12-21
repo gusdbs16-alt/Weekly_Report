@@ -653,6 +653,7 @@ def build_prompt(radar, ai, news):
 """
 
 
+# select_with_*()는 (선정 결과, 응답이 알려준 실제 모델명)을 돌려준다. 모델명은 메일 푸터에 표시.
 def select_with_claude(prompt, timeout=900):
     if not os.path.exists(CLAUDE_BIN):
         raise RuntimeError(f"claude CLI 없음: {CLAUDE_BIN}")
@@ -675,9 +676,11 @@ def select_with_claude(prompt, timeout=900):
     if d.get("is_error") or not d.get("structured_output"):
         raise RuntimeError(f"claude 응답 오류: {d.get('subtype')} {str(d.get('result'))[:300]}")
     u = d.get("usage", {})
-    log(f"  claude 사용량: 입력 {u.get('input_tokens', 0) + u.get('cache_read_input_tokens', 0) + u.get('cache_creation_input_tokens', 0)} "
+    used = d.get("modelUsage") or {}             # 보조 모델이 섞이면 출력이 가장 많은 쪽이 본 모델
+    model = max(used, key=lambda k: used[k].get("outputTokens", 0)) if used else ""
+    log(f"  claude 사용량 ({model or '모델명 미확인'}): 입력 {u.get('input_tokens', 0) + u.get('cache_read_input_tokens', 0) + u.get('cache_creation_input_tokens', 0)} "
         f"/ 출력 {u.get('output_tokens')} 토큰 (API 환산 ${d.get('total_cost_usd', 0):.3f}, 구독 사용)")
-    return d["structured_output"]
+    return d["structured_output"], model
 
 
 def select_with_gemini(prompt, timeout=300):
@@ -698,11 +701,12 @@ def select_with_gemini(prompt, timeout=300):
     )
     if not resp.text:
         raise RuntimeError("gemini 빈 응답")
+    model = (resp.model_version or GEMINI_MODEL).removeprefix("models/")
     u = resp.usage_metadata
     if u:
-        log(f"  gemini 사용량 ({GEMINI_MODEL}): 입력 {u.prompt_token_count or 0} / "
+        log(f"  gemini 사용량 ({model}): 입력 {u.prompt_token_count or 0} / "
             f"출력 {u.candidates_token_count or 0} + 사고 {u.thoughts_token_count or 0} 토큰")
-    return json.loads(resp.text)
+    return json.loads(resp.text), model
 
 
 def select_without_ai(radar, ai, news):
@@ -766,7 +770,7 @@ def e(s):
     return html.escape(str(s or ""), quote=True)
 
 
-def render_html(report, engine):
+def render_html(report, engine, model=""):
     marks = "①②③④⑤⑥⑦⑧⑨"
 
     def paper_card(i, p):
@@ -801,7 +805,9 @@ def render_html(report, engine):
     radar_html = "".join(paper_card(i, p) for i, p in enumerate(report["radar_papers"]))
     ai_html = "".join(paper_card(i, p) for i, p in enumerate(report["ai_papers"]))
     news_html = "".join(news_card(n) for n in report["news"])
-    engine_txt = {"claude": "Claude", "gemini": "Gemini", "none": "규칙 기반(AI 요약 실패)"}[engine]
+    engine_txt = {"claude": "Claude", "gemini": "Gemini", "none": "규칙 기반(AI 요약 없음)"}[engine]
+    if model:
+        engine_txt += f" ({e(model)})"
 
     return f"""<!DOCTYPE html>
     <html lang="ko">
@@ -880,14 +886,15 @@ def main():
         return 1
 
     prompt = build_prompt(radar, ai, news)
-    report, engine = None, None
+    report, engine, model = None, None, ""
     if not args.no_ai:
         attempts = [("gemini", lambda: select_with_gemini(prompt))] * 2 \
                  + [("claude", lambda: select_with_claude(prompt))]
         for k, (name, fn) in enumerate(attempts):
             try:
                 log(f"선정·요약: {name} 시도")
-                report, engine = resolve(fn(), radar, ai, news), name
+                selection, used_model = fn()
+                report, engine, model = resolve(selection, radar, ai, news), name, used_model
                 break
             except Exception as ex:
                 log(f"  {name} 실패: {str(ex)[:300]}")
@@ -897,11 +904,11 @@ def main():
         log("선정·요약: AI 없이 규칙 기반으로 진행")
         report, engine = resolve(select_without_ai(radar, ai, news), radar, ai, news), "none"
 
-    html_body = render_html(report, engine)
+    html_body = render_html(report, engine, model)
     out_path = os.path.join(OUT_DIR, f"{TODAY:%Y%m%d}_weekly_report.html")
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(html_body)
-    log(f"HTML 저장: {out_path} (engine={engine})")
+    log(f"HTML 저장: {out_path} (engine={engine}, model={model or '-'})")
 
     if not args.send:
         log("드라이런: 메일 발송 안 함")
