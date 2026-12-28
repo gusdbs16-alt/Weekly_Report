@@ -17,7 +17,9 @@
 
 set -euo pipefail
 
-DIR="/Users/hsyoon/CLI/Weekly_report"
+# Resolved from this script's own location, so renaming the folder only
+# requires updating the LaunchAgent plist.
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STAMP="$DIR/.last_sent_week"
 PYTHON="/opt/homebrew/Caskroom/miniforge/base/envs/cli/bin/python3"
 # v2 (2026-12-07): free sources (OpenAlex/arXiv/RSS) + Claude Code summary.
